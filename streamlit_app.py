@@ -1,8 +1,16 @@
 import streamlit as st
+import re
 import json,gzip,base64,urllib.request,urllib.error,hmac
 from pathlib import Path
 from datetime import datetime,timedelta
 from coach import SYSTEM
+def format_math(text):
+ # Streamlit markdown understands $...$ and $$...$$ rather than MathJax delimiters.
+ text=re.sub(r'\\\\([\[\]\(\)])',r'\\\1',text)
+ text=re.sub(r'\\\[(.*?)\\\]',lambda m:'\n\n$$\n'+m.group(1).strip()+'\n$$\n\n',text,flags=re.S)
+ text=re.sub(r'\\\((.*?)\\\)',lambda m:'$'+m.group(1).strip()+'$',text,flags=re.S)
+ return text
+
 st.set_page_config(page_title='数学一学习助手',page_icon='📘',layout='centered')
 ROOT=Path(__file__).parent
 
@@ -36,7 +44,7 @@ def model_call(text,task=SYSTEM,context=None):
  key=S.key or secret('DEEPSEEK_API_KEY')
  if not key:raise ValueError('请在模型设置中填写DeepSeek API密钥。')
  history=S.chat[-20:] if task==SYSTEM else []
- messages=[{'role':'system','content':task+'\n近期练习卡点：'+json.dumps(S.records[-8:],ensure_ascii=False)+'\n本次材料：'+json.dumps(context or {},ensure_ascii=False)}]+history+[{'role':'user','content':text}]
+ messages=[{'role':'system','content':task+'\n公式格式要求：行内公式必须用单个美元符号包围，独立公式用双美元符号包围并单独成行。不使用反斜杠括号或反斜杠方括号作为公式分隔符。\n近期练习卡点：'+json.dumps(S.records[-8:],ensure_ascii=False)+'\n本次材料：'+json.dumps(context or {},ensure_ascii=False)}]+history+[{'role':'user','content':text}]
  req=urllib.request.Request('https://api.deepseek.com/chat/completions',data=json.dumps({'model':S.model,'messages':messages,'stream':False},ensure_ascii=False).encode(),headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'})
  try:
   with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req,timeout=90) as r:result=json.load(r)
@@ -60,7 +68,7 @@ with learn:
   st.caption('题图不会自动转写成文字；讨论具体公式时请把题干或步骤粘贴到输入框，助手不会凭题号猜题。')
  if not S.chat:st.write('你可以说：“我积分没有思路，先带我理解换元法。”')
  for m in S.chat:
-  with st.chat_message(m['role']):st.markdown(m['content'])
+  with st.chat_message(m['role']):st.markdown(format_math(m['content']))
  text=st.chat_input('描述学习困难，或粘贴当前解题步骤')
  if text:
   with st.chat_message('user'):st.write(text)
@@ -94,12 +102,12 @@ with practice:
   try:
    with st.spinner('生成提示…'):hint_action()
   except Exception as e:st.error(str(e))
- for i,t in enumerate(S.levels.get(ident,[])):st.info(f'提示{i+1}：{t}')
+ for i,t in enumerate(S.levels.get(ident,[])):st.markdown(f'**提示{i+1}**：'+format_math(t))
  if st.button('分析我的步骤'):
   try:
    if not material.strip() or not steps.strip():raise ValueError('请填写题干和自己的步骤。')
    with st.spinner('分析当前步骤…'):feedback=model_call(steps,task='针对学生当前步骤给反馈，指出具体问题与下一步。不能确定时说明，不默认展开完整解析。',context={'question':material,'hints':S.levels.get(ident,[])})
-   st.markdown(feedback)
+   st.markdown(format_math(feedback))
   except Exception as e:st.error(str(e))
  if st.button('查看参考解析'):
   if ident not in S.solutions:S.solutions.append(ident)
